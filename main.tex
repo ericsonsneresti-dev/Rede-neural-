@@ -1,0 +1,473 @@
+% Artigo em LaTeX (formato IEEE conference), editavel no Overleaf.
+% Pendencias: preencher o link da demonstracao online
+% [INSERIR LINK DO HUGGING FACE SPACES] na Secao 7 e na secao
+% Disponibilidade de codigo e dados; confirmar o escopo do 5-fold
+% no notebook do experimento (treino apenas x base completa).
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Detecção de Smishing por Aprendizado de Máquina: Avaliação Comparativa de Classificadores para Defesa em Borda}
+
+\author{\IEEEauthorblockN{Ericson da Silva Neres}
+\IEEEauthorblockA{\textit{PPEE --- Mestrado Profissional}\\
+\textit{Segurança Cibernética}\\
+Universidade de Brasília (UnB)\\
+Brasília, Brasil}
+\and
+\IEEEauthorblockN{Prof. Dr. André Luiz Marques Serrano}
+\IEEEauthorblockA{\textit{PPEE --- Orientador}\\
+Universidade de Brasília (UnB)\\
+Brasília, Brasil}}
+
+\maketitle
+
+\begin{abstract}
+Mensagens de texto fraudulentas voltadas ao roubo de credenciais e a golpes financeiros (smishing) continuam chegando ao usuário final, mesmo com o avanço dos controles em redes e sistemas corporativos. O protocolo SMS não oferece autenticação nativa de remetente equivalente a SPF, DKIM e DMARC no correio eletrônico. Filtros estáticos, baseados em listas negras ou regras fixas, perdem eficácia rápido: atacantes trocam domínios, usam encurtadores de links e reescrevem o texto a cada campanha. Este trabalho avalia quatro classificadores supervisionados --- Multinomial Naive Bayes, Regressão Logística, Random Forest e XGBoost --- combinados com vetorização TF-IDF (3.000 atributos) sobre a base pública SMS Spam Collection (5.572 mensagens: 4.825 legítimas e 747 maliciosas). Na partição estratificada de teste (1.393 mensagens), Regressão Logística e Random Forest não geraram falsos positivos (FP = 0; Precision = 1,0000). O Multinomial Naive Bayes ficou com o maior Recall (0,8763; F1-Score = 0,9288) e o menor tempo médio de inferência por mensagem (0,012 ms). A discussão segue os quatro pilares de um framework multidimensional de avaliação --- desempenho preditivo, análise de erros e custos, eficiência computacional e explicabilidade. O texto fecha com os limites do uso de uma base em inglês para o cenário de smishing bancário no Brasil, a vulnerabilidade a variações textuais adversariais, a execução local em dispositivos móveis e a integração do modelo a um protótipo em Python e Gradio, desenvolvido como Produto Tecnológico do mestrado.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Segurança Cibernética, Smishing, Aprendizado de Máquina, Processamento de Linguagem Natural, TF-IDF, Computação na Borda
+\end{IEEEkeywords}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig1_resumo_grafico.png}
+\caption{Resumo gráfico: do SMS de entrada à decisão em borda, passando por pré-processamento, TF-IDF, quatro classificadores e avaliação nos quatro pilares do framework.}
+\label{fig1}
+\end{figure*}
+
+A Figura~\ref{fig1} resume o caminho percorrido neste artigo. Um SMS entra, passa por limpeza e vetorização, é classificado por um dos quatro modelos e avaliado por quatro critérios, antes de virar uma decisão no aparelho do usuário. Cada etapa dessa cadeia aparece nas seções seguintes, com os números do experimento.
+
+\section{Introdução}
+\label{sec1}
+
+\subsection{Contexto e o problema do smishing}
+\label{sec1-1}
+
+Os serviços financeiros digitais se espalharam, os pagamentos instantâneos viraram rotina, e o golpe por mensagem curta acompanhou esse movimento. O smishing se consolidou como um vetor recorrente de fraude. Redes corporativas evoluíram em controle de acesso, criptografia e política de menor privilégio, mas o usuário que recebe um SMS no celular continua exposto a uma mensagem curta, com apelo de urgência e leitura imediata.
+
+O protocolo SMS não tem mecanismo nativo de validação de origem como SPF, DKIM e DMARC, e identificadores alfanuméricos de remetente podem ser falsificados ou imitados. Listas de URLs ou números bloqueados perdem validade depressa: atacantes alteram domínios, empregam encurtadores de links e adaptam o texto a cada campanha --- falsos avisos de bloqueio de conta, cobranças indevidas, problemas com transferências.
+
+Listas estáticas de bloqueio (blacklists) e regras rígidas de palavras-chave sofrem com essa troca constante de domínios e de estruturas léxicas. Processamento de Linguagem Natural (PLN) e aprendizado de máquina oferecem outra saída: classificar a mensagem pelos padrões do próprio texto, em vez de depender só de listas. Na prática, um filtro de smishing vive de um compromisso entre dois erros. Deixar passar uma fraude (falso negativo) pode custar dinheiro à vítima. Bloquear uma mensagem legítima (falso positivo) pode travar um código de verificação bancária ou uma confirmação de transação, e corrói a confiança no sistema. Avaliar um classificador para essa tarefa exige olhar mais que a acurácia global: capacidade de detecção, custo assimétrico dos erros, latência de inferência e a chance de explicar cada decisão. São os quatro pilares do framework adotado aqui, detalhados na Seção~\ref{sec3}.
+
+\subsection{O contexto brasileiro: PIX, urgência e engenharia social}
+\label{sec1-2}
+
+No Brasil, esse padrão ficou ainda mais visível com o PIX. A transferência é imediata e, na prática, irreversível para a vítima. Basta uma mensagem curta imitando o tom de um familiar, de um banco ou de um órgão público. O golpe não depende de quebrar senha: depende de a mensagem parecer legítima nos poucos segundos entre o recebimento e a decisão de pagar.
+
+Os padrões mais recorrentes nesse cenário motivaram o protótipo preliminar em português desenvolvido neste mestrado: falsos avisos de expiração de token, pedidos urgentes de transferência PIX simulando familiares, notificações falsas de bloqueio de CPF, promessas de retorno financeiro garantido e alertas falsos de clonagem de cartão. Vale deixar claro o papel desse protótipo neste artigo. Foi um Produto Mínimo Viável (MVP) em português, avaliado sobre 44 mensagens de teste de uma base inicial e simulada. Os números dele não entram como resultado aqui. O experimento validado e reportado é o da base pública SMS Spam Collection, descrito na Seção~\ref{sec4}. O MVP em português contribui com a motivação, com a caracterização dos padrões de golpe no contexto brasileiro e com o protótipo em Gradio (Seção~\ref{sec7}). A validação quantitativa é a da base pública: 5.572 mensagens, 1.393 de teste.
+
+\subsection{Perguntas de pesquisa e contribuições}
+\label{sec1-3}
+
+Este artigo compara quatro algoritmos clássicos --- Multinomial Naive Bayes, Regressão Logística, Random Forest e XGBoost --- com representação TF-IDF, para responder a três perguntas práticas no Mestrado Profissional em Engenharia Elétrica da Universidade de Brasília (PPEE/UnB): (1) qual dos quatro modelos entrega o melhor equilíbrio entre Precision, Recall e F1-Score na classificação de mensagens de texto? (2) Dá para zerar os falsos positivos (FP = 0) sem derrubar a capacidade de detecção? (3) Como esses modelos se comportam em tempo de inferência, e o que é preciso para rodá-los localmente em dispositivos móveis e no protótipo do Produto Tecnológico?
+
+Quatro pontos sustentam o trabalho. Primeiro, uma avaliação comparativa controlada: quatro classificadores sobre a mesma base pública, o mesmo particionamento e as mesmas métricas por classe, com configurações reproduzíveis (Seção~\ref{sec4}). Segundo, uma análise organizada por um framework multidimensional, não só por uma tabela de métricas agregadas. A recomendação de um modelo passa a depender da política operacional --- tolerância a falsos positivos, exigência de latência, necessidade de explicação --- e não de um único indicador. Terceiro, uma discussão franca dos limites de generalização: a base é em inglês e reúne spam genérico, não smishing bancário em português; os modelos são vulneráveis a evasão lexical; a execução em hardware móvel real ainda não foi medida. Quarto, a integração do pipeline avaliado a um protótipo em Gradio como Produto Tecnológico do mestrado, com as condições para a execução local em borda.
+
+O restante do artigo segue esta ordem: a Seção~\ref{sec2} traz a fundamentação e os trabalhos relacionados; a Seção~\ref{sec3} apresenta o framework metodológico; a Seção~\ref{sec4} descreve a metodologia experimental; a Seção~\ref{sec5} apresenta e discute os resultados segundo os quatro pilares; a Seção~\ref{sec6} reúne as limitações; a Seção~\ref{sec7} trata do Produto Tecnológico e da aplicação em borda; a Seção~\ref{sec8} faz uma revisão crítica do trabalho; a Seção~\ref{sec9} conclui e indica os trabalhos futuros.
+
+\section{Fundamentação e Trabalhos Relacionados}
+\label{sec2}
+
+\subsection{Representação textual com TF-IDF}
+\label{sec2-1}
+
+Para transformar mensagens em vetores numéricos, o trabalho usa o esquema TF-IDF (Term Frequency--Inverse Document Frequency). Dada uma coleção com D mensagens e um termo t presente em uma mensagem d, a frequência do termo é TF(t, d) = f(t, d) dividido pela soma de f(t$'$, d) sobre todos os termos t$'$ em d, em que f(t, d) é o número de ocorrências do termo t na mensagem d. A frequência inversa mede a especificidade do termo no conjunto D: IDF(t, D) = log((1 + |D|) / (1 + |\{d em D: t em d\}|)) + 1. O peso final de cada atributo é o produto TF-IDF(t, d, D) = TF(t, d) $\times$ IDF(t, D), com normalização euclidiana (L2) em cada vetor, para compensar diferenças de comprimento entre mensagens.
+
+A ideia por trás do IDF foi proposta por Spärck Jones \cite{ref11}: a especificidade de um termo deve ser lida estatisticamente, como função do seu uso na coleção, e não só do seu significado. Termos que aparecem em poucos documentos discriminam mais que termos que aparecem em muitos. Somada à frequência do termo no documento, essa ponderação virou a representação padrão para recuperação de informação e classificação de textos por décadas. Para textos curtos, ela continua uma linha de base forte: cada mensagem contribui com poucos termos, e o IDF ajuda a separar o que é característico de cada classe do que é ruído comum.
+
+\subsection{Classificadores avaliados}
+\label{sec2-2}
+
+Quatro classificadores, de paradigmas diferentes, rodaram sobre a mesma representação TF-IDF. Manter a representação fixa foi uma escolha deliberada: as diferenças observadas podem ser atribuídas aos modelos, não à forma de representar o texto.
+
+Multinomial Naive Bayes (MNB): classificador probabilístico baseado no Teorema de Bayes. Estima a probabilidade posterior de uma mensagem d = (t1, t2, \ldots{}, tn) pertencer à classe c em \{legítimo, malicioso\}, assumindo independência condicional entre atributos dada a classe, com suavização de Laplace ($\alpha$ = 1,0): P(ti|c) = (Nc,ti + $\alpha$) / (Nc + $\alpha$|V|), em que Nc,ti é a contagem do termo ti na classe c, Nc é o total de ocorrências na classe c e |V| é o tamanho do vocabulário.
+
+Regressão Logística (RL): modelo linear discriminativo. Modela a probabilidade condicional da classe maliciosa (y = 1) dado o vetor de entrada x pela função sigmoide, P(y = 1|x) = 1 / (1 + exp(-($w^{\top}x$ + b))), minimizando a perda de entropia cruzada com regularização L2. Por ser linear sobre TF-IDF, devolve probabilidades estimadas e coeficientes interpretáveis por termo.
+
+Random Forest (RF): algoritmo de conjunto (ensemble). Combina K árvores de decisão independentes, treinadas sobre amostras bootstrap, avaliando um subconjunto aleatório de atributos em cada divisão e decidindo por voto majoritário.
+
+XGBoost (XGB): algoritmo de gradient boosting. Constrói árvores de decisão de forma sequencial para minimizar o erro residual das iterações anteriores, com termos de regularização sobre o número de folhas e os pesos das predições \cite{ref10}.
+
+\subsection{Trabalhos relacionados sobre detecção de spam e smishing}
+\label{sec2-3}
+
+A literatura de detecção de spam e smishing via SMS vai de bases de referência a arquiteturas profundas. Almeida et al. \cite{ref1} consolidaram a base SMS Spam Collection e avaliaram modelos lineares com resultados de referência. Esse trabalho é a fonte da base usada aqui e o padrão de comparação adotado. Abayomi-Alli et al. \cite{ref2} avaliaram modelos tradicionais e redes neurais (MLP) para phishing em SMS e na Web, e mostram o custo computacional maior das arquiteturas neurais para execução contínua no aparelho --- ponto retomado na Seção~\ref{sec5-3}.
+
+Papasavva et al. \cite{ref3} fizeram uma revisão sistemática sobre IA e PLN para detecção de fraudes on-line: de 2.457 registros triados, 350 atenderam aos critérios de elegibilidade e 223 foram analisados. Os autores identificam 16 tipos diferentes de fraude e concluem que abordagens focadas em um único tipo de golpe tendem a generalizar mal, exigindo modelos novos para cada tipo de fraude.
+
+Ali et al. \cite{ref8} enfrentaram a escassez de dados para smishing em português criando o MOZ-Smishing, um conjunto de referência (benchmark) de mensagens em português, coletadas de forma colaborativa junto a usuários moçambicanos e anotadas em duas categorias --- legítimas e tentativas de smishing --- com foco em fraudes contra serviços de transferência de dinheiro por celular (mobile money). Os autores também testaram grandes modelos de linguagem (LLMs) na detecção de smishing por aprendizado em contexto, sem treinamento específico para a tarefa. O MOZ-Smishing interessa a este trabalho por ser um conjunto em português construído para suprir a falta de dados reais e públicos no idioma --- a mesma falta que condiciona as limitações do presente estudo (Seção~\ref{sec6}). A Tabela~\ref{tab1} sintetiza os principais estudos relacionados.
+
+\begin{table*}[!t]
+\caption{Síntese dos trabalhos relacionados sobre detecção de fraudes textuais e smishing.}
+\label{tab1}
+\centering
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{p{0.16\textwidth}p{0.19\textwidth}p{0.16\textwidth}p{0.17\textwidth}p{0.20\textwidth}}
+\toprule
+Estudo & Foco principal & Base de dados & Modelo destaque & Ponto de atenção frente ao cenário em borda \\
+\midrule
+Almeida et al. (2011) \cite{ref1} & Filtragem de SMS spam & SMS Spam Collection & SVM com TF-IDF & Baseline clássico; não avalia latência em borda nem boosting. \\
+Abayomi-Alli et al. (2022) \cite{ref2} & Phishing em SMS e Web & SMS Spam + phishing Web & Redes neurais (MLP) & Maior custo computacional para execução contínua no aparelho. \\
+Papasavva et al. (2025) \cite{ref3} & Revisão sistemática de IA e PLN em fraudes on-line & 223 estudos analisados & NLP + ML (vários) & Abordagens por tipo de golpe generalizam mal; 16 tipos de fraude identificados. \\
+Ali et al. (2025) \cite{ref8} & Benchmark de smishing em português (mobile money) & MOZ-Smishing & LLMs em contexto; classificadores & Conjunto em português; foco em transferência de dinheiro por celular. \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+\subsection{A revisão recente (2022--2026)}
+\label{sec2-4}
+
+A revisão recente da literatura (2022--2026), mapeada na proposta de dissertação que sustenta este trabalho, delimita o estado da arte e os desafios que o framework procura enfrentar (Tabela~\ref{tab2}). Hernandez Aros et al. \cite{ref4} analisaram 104 estudos e apontaram o desbalanceamento de dados e a escolha de métricas como desafios centrais. Hafez et al. \cite{ref5} revisaram técnicas de IA, aprendizado de máquina, aprendizado profundo e otimização meta-heurística para detecção de fraudes em cartões de crédito, com ênfase em otimização de hiperparâmetros. Triyanto e Ali \cite{ref6} examinaram o papel do Big Data Analytics na detecção de fraudes financeiras e suas limitações de escalabilidade. Yang et al. \cite{ref7} apresentaram um panorama de IA em fraudes, com destaque para os desafios de rotulagem de dados.
+
+Três desafios atravessam esses trabalhos e pesam direto na leitura dos resultados deste artigo. Primeiro, o desbalanceamento extremo de classes: em fraudes transacionais, a fraude representa tipicamente menos de 1\% do total. Na base SMS usada aqui, a classe maliciosa é de 13,41\% --- já desbalanceada, mas muito menos extrema, o que limita a transferência direta das conclusões para o cenário transacional. Segundo, a mudança dinâmica de padrões (concept drift): fraudadores mudam o comportamento para escapar das regras, e um modelo avaliado numa base estática pode degradar em operação sem que nenhuma métrica de teste antecipe isso. Terceiro, o dilema entre desempenho e explicabilidade: modelos de alta capacidade preditiva (black-box, como redes neurais e ensembles) entram em tensão com a necessidade regulatória e operacional de justificar a negação de uma transação ou o bloqueio de uma mensagem.
+
+\begin{table*}[!t]
+\caption{Mapeamento da literatura recente sobre IA em detecção de fraudes (2022--2026).}
+\label{tab2}
+\centering
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{p{0.23\textwidth}p{0.07\textwidth}p{0.15\textwidth}p{0.43\textwidth}}
+\toprule
+Estudo & Ano & Abordagem & Foco e contribuição principal \\
+\midrule
+Hernandez Aros et al. \cite{ref4} & 2024 & ML & Análise de 104 estudos destacando desbalanceamento de dados e métricas. \\
+Hafez et al. \cite{ref5} & 2025 & IA / ML / DL & Revisão de técnicas em cartões de crédito e otimização de hiperparâmetros. \\
+Papasavva et al. \cite{ref3} & 2025 & IA / PLN & Aplicação de IA e técnicas de PLN para fraudes e engenharia social (223 estudos). \\
+Triyanto e Ali \cite{ref6} & 2026 & Big Data / ML & Papel do Big Data Analytics e limitações de escalabilidade. \\
+Yang et al. \cite{ref7} & 2026 & IA / ML / DL & Panorama de IA em fraudes e desafios de rotulagem de dados. \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+\subsection{Posicionamento deste trabalho}
+\label{sec2-5}
+
+Este trabalho fica na primeira frente da área --- classificação textual supervisionada com TF-IDF --- e avalia quatro classificadores dessa frente sobre uma mesma base pública, no mesmo protocolo. Em relação a Almeida et al. \cite{ref1}, adota o mesmo padrão de comparação de classificadores sobre a base por eles disponibilizada, estendendo-o a Random Forest e XGBoost e à análise de latência. Em relação a Abayomi-Alli et al. \cite{ref2}, compartilha o objeto (phishing por texto), mas fica nos modelos clássicos leves, adequados à execução em borda, em vez de redes neurais. Em relação a Ali et al. \cite{ref8}, compartilha o foco em fraudes por transferência de dinheiro, mas usa uma base em inglês, não um benchmark em português --- diferença tratada como limitação explícita, não contornada.
+
+O que distingue este artigo de um comparativo de classificadores sem enquadramento é a organização da avaliação pelos quatro pilares do framework da Seção~\ref{sec3}. O leitor vê, para cada modelo, não só o F1-Score, mas o custo dos seus erros, a sua latência e o que dá para explicar sobre as suas decisões. A recomendação final sai desse conjunto, por política operacional, não por um único indicador.
+
+\section{Framework Metodológico}
+\label{sec3}
+
+Comparar classificadores só pela acurácia global não basta para decidir qual modelo implantar. Dois modelos com a mesma acurácia podem ter custos operacionais opostos: um bloqueia mensagens legítimas, o outro deixa passar golpes. As exigências computacionais também podem ser muito diferentes. A proposta de dissertação que sustenta este trabalho estrutura a avaliação em quatro pilares complementares, usados aqui para organizar a discussão da Seção~\ref{sec5}. A Tabela~\ref{tab3} resume o framework: o que cada pilar pergunta, com quais métricas este artigo responde, e o que fica para trabalho futuro.
+
+\begin{table*}[!t]
+\caption{Framework multidimensional de avaliação: as quatro dimensões, suas perguntas, as métricas usadas neste artigo e o que fica para trabalho futuro.}
+\label{tab3}
+\centering
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{p{0.17\textwidth}p{0.25\textwidth}p{0.25\textwidth}p{0.21\textwidth}}
+\toprule
+Dimensão & Pergunta que responde & Métricas usadas neste artigo & O que fica para trabalho futuro \\
+\midrule
+1. Desempenho preditivo & O modelo acerta o suficiente, na classe que importa? & Precision, Recall, F1-Score, AUC-ROC, F1 5-fold & PR-AUC; avaliação em base de smishing em português. \\
+2. Erros e custos & Quando ele erra, quanto custa cada tipo de erro? & FP, FN, VP, VN por modelo; matrizes de confusão & Análise qualitativa dos textos dos erros; varredura de limiar com custos. \\
+3. Eficiência computacional & O modelo roda rápido o bastante, onde precisa rodar? & Latência média por mensagem (ms); tamanho e recursos estimados & Medição em hardware móvel real (memória, bateria, segundo plano). \\
+4. Explicabilidade & Dá para explicar por que uma mensagem foi sinalizada? & Coeficientes e importâncias de atributos; termos de maior peso no Gradio & SHAP e LIME, com avaliação da fidelidade das explicações. \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+A hipótese por trás do framework é simples: uma avaliação com critérios multidimensionais e padronizados mostra os trade-offs entre capacidade preditiva, eficiência operacional e explicabilidade com mais clareza que uma avaliação focada só em acurácia ou AUC-ROC. Um modelo pode liderar em F1 e, ao mesmo tempo, ser o pior para explicar, ou o mais lento para rodar. O framework existe para que essas trocas fiquem visíveis antes da decisão de implantar.
+
+\subsection{Protocolo experimental}
+\label{sec3-1}
+
+O protocolo seguido neste trabalho tem sete passos, da base à avaliação. A Figura~\ref{fig2} mostra o fluxo; os detalhes de cada passo estão na Seção~\ref{sec4}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig6_protocolo.png}
+\caption{Protocolo experimental: da base pública à avaliação nos quatro pilares do framework.}
+\label{fig2}
+\end{figure*}
+
+Dois cuidados do protocolo merecem destaque. O vetorizador TF-IDF foi ajustado (fit) só sobre o treino: as partições de validação e teste receberam apenas transform. Isso evita vazamento de dados (data leakage), em que informação do teste contamina o treino. E a validação cruzada 5-fold foi aplicada sobre o treino, como medida de estabilidade do F1-Score, enquanto as métricas principais vêm do teste independente. A divergência sobre o escopo do 5-fold --- o Artigo versão 1 diz treino, o Artigo Mestrado 1 diz base completa --- está registrada na Nota ao autor e precisa ser confirmada no notebook antes de submeter.
+
+\section{Metodologia Experimental}
+\label{sec4}
+
+\subsection{Conjunto de dados}
+\label{sec4-1}
+
+Os experimentos usaram a base pública SMS Spam Collection \cite{ref1}: 5.572 mensagens em língua inglesa, 4.825 legítimas (ham, 86,59\%) e 747 maliciosas (spam/smishing, 13,41\%). O desbalanceamento reflete o tráfego cotidiano, em que comunicações legítimas superam amplamente as tentativas de fraude --- embora a proporção de fraude em transações financeiras reais seja ainda mais extrema, como discutido na Seção~\ref{sec2-4}.
+
+A base reúne mensagens genéricas de spam e fraudes em inglês. Ela não cobre direto expressões e dinâmicas do smishing bancário em português no Brasil, como referências a chaves PIX, bloqueios de conta ou falsos atendimentos. Os resultados validam o pipeline técnico como prova de conceito. Qualquer implantação em produção exigiria adaptação de domínio e re-treinamento em dados em português.
+
+\subsection{Pré-processamento e vetorização}
+\label{sec4-2}
+
+Cada mensagem passou por um pipeline sequencial de PLN em quatro etapas: (1) conversão de todos os caracteres para letras minúsculas; (2) remoção de pontuações, caracteres especiais e números isolados; (3) remoção de palavras funcionais (stopwords) do idioma inglês; (4) vetorização com TfidfVectorizer limitado aos 3.000 termos mais relevantes e normalização L2.
+
+O limite de 3.000 atributos foi escolhido para conter a dimensionalidade da matriz esparsa e deixar de fora termos muito raros ou ruídos ortográficos com pouco ganho prático de separabilidade. Para evitar vazamento de dados, o ajuste do vetorizador (fit\_transform) foi feito só sobre os dados de treinamento. Validação e teste receberam apenas transform.
+
+\subsection{Configuração dos modelos e protocolo de validação}
+\label{sec4-3}
+
+Os classificadores foram implementados em Python 3.10, com scikit-learn (v1.3.0) \cite{ref9} e xgboost (v1.7.6) \cite{ref10}, e semente fixa (random\_state = 42) nos algoritmos estocásticos. A Tabela~\ref{tab4} consolida as configurações. A base foi particionada por divisão estratificada (holdout 75/25), preservando a proporção original das classes: treino (75\%), 4.179 mensagens (3.618 legítimas e 561 maliciosas); teste (25\%), 1.393 mensagens (1.207 legítimas e 186 maliciosas).
+
+A validação cruzada estratificada em 5 partes (5-fold) rodou sobre o conjunto de treinamento, para aferir a estabilidade do F1-Score (média e desvio-padrão). O tempo médio de inferência por mensagem foi obtido dividindo o tempo total de predição no lote de teste por 1.393. A avaliação quantitativa usa as quatro contagens da matriz de confusão --- verdadeiros positivos (VP), verdadeiros negativos (VN), falsos positivos (FP) e falsos negativos (FN) ---, de onde saem Precision, Recall, F1-Score e AUC-ROC, sempre com foco na classe maliciosa (minoritária).
+
+\begin{table}[!t]
+\caption{Configuração dos classificadores (Python 3.10, scikit-learn 1.3.0 \cite{ref9}, xgboost 1.7.6 \cite{ref10}).}
+\label{tab4}
+\centering
+\footnotesize
+\begin{tabular}{p{0.30\columnwidth}p{0.62\columnwidth}}
+\toprule
+Modelo & Configuração \\
+\midrule
+Multinomial Naive Bayes & MultinomialNB(alpha = 1,0) \\
+Regressão Logística & LogisticRegression(C = 1,0, solver = ``lbfgs'', max\_iter = 1000, random\_state = 42) \\
+Random Forest & RandomForestClassifier(n\_estimators = 100, criterion = ``gini'', max\_depth = None, random\_state = 42) \\
+XGBoost & XGBClassifier(n\_estimators = 100, learning\_rate = 0,1, max\_depth = 6, eval\_metric = ``logloss'', random\_state = 42) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Resultados e Discussão}
+\label{sec5}
+
+Esta seção apresenta e discute os resultados organizados pelos quatro pilares do framework da Seção~\ref{sec3}: desempenho preditivo (5.1), análise de erros e custos (5.2), eficiência computacional (5.3) e explicabilidade (5.4). Nenhum número desta seção foi criado nesta versão: todos os valores são os do experimento do Artigo versão 1.
+
+\subsection{Pilar 1 --- Desempenho preditivo}
+\label{sec5-1}
+
+A Tabela~\ref{tab5} consolida as métricas dos quatro classificadores no conjunto independente de teste (N = 1.393), e a Figura~\ref{fig3} mostra as mesmas métricas em barras, para comparação visual. O Multinomial Naive Bayes ficou com o maior Recall (0,8763) e o maior F1-Score (0,9288), com apenas 2 falsos positivos. O Random Forest zerou os falsos positivos (FP = 0; Precision = 1,0000), manteve Recall de 0,8602 e atingiu o maior AUC-ROC (0,9930). A Regressão Logística também zerou os falsos positivos, mas deixou passar 37 mensagens maliciosas, e o Recall caiu para 0,8011. O XGBoost teve o maior número de falsos positivos entre os modelos (FP = 6).
+
+\begin{table*}[!t]
+\caption{Desempenho experimental dos classificadores no conjunto de teste (N = 1.393).}
+\label{tab5}
+\centering
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+Modelo & Precision & Recall & F1-Score & AUC-ROC & FP & FN & F1-Score (5-fold) & Tempo/msg (ms) \\
+\midrule
+Multinomial Naive Bayes & 0,9879 & 0,8763 & 0,9288 & 0,9850 & 2 & 23 & 0,9210 $\pm$ 0,007 & 0,012 \\
+Regressão Logística & 1,0000 & 0,8011 & 0,8896 & 0,9910 & 0 & 37 & 0,8825 $\pm$ 0,010 & 0,018 \\
+Random Forest & 1,0000 & 0,8602 & 0,9249 & 0,9930 & 0 & 26 & 0,9190 $\pm$ 0,008 & 0,845 \\
+XGBoost & 0,9639 & 0,8602 & 0,9091 & 0,9760 & 6 & 26 & 0,9020 $\pm$ 0,012 & 0,310 \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_metricas.png}
+\caption{Precision, Recall e F1-Score por modelo no conjunto de teste (N = 1.393).}
+\label{fig3}
+\end{figure}
+
+Os valores de F1-Score da validação cruzada 5-fold sobre o treinamento --- MNB 0,9210 $\pm$ 0,007; RL 0,8825 $\pm$ 0,010; RF 0,9190 $\pm$ 0,008; XGB 0,9020 $\pm$ 0,012 --- ficaram próximos aos valores do teste. Isso sugere estabilidade das métricas entre amostras, dentro do protocolo adotado.
+
+Respondendo à primeira pergunta de pesquisa, o melhor equilíbrio entre Precision, Recall e F1-Score é o do Multinomial Naive Bayes (F1 = 0,9288), seguido de perto pelo Random Forest (F1 = 0,9249). A diferença é de apenas 0,0039 no F1-Score. Não dá para ler isso como superioridade consolidada: na prática, os dois modelos empatam no agregado e se diferenciam no perfil de erro (Seção~\ref{sec5-2}). A precisão de 1,0000 da Regressão Logística e do Random Forest também pede cautela. Ela significa zero falsos positivos entre 1.207 mensagens legítimas avaliadas, não uma garantia de que o modelo nunca vai sinalizar uma mensagem legítima em operação.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_auc.png}
+\caption{AUC-ROC por modelo no conjunto de teste (N = 1.393). O Random Forest lidera (0,9930), seguido pela Regressão Logística (0,9910).}
+\label{fig4}
+\end{figure}
+
+A Figura~\ref{fig4} mostra o AUC-ROC por modelo. O Random Forest lidera com 0,9930, seguido pela Regressão Logística com 0,9910. O XGBoost, que tem o mesmo Recall do Random Forest (0,8602), fica com o menor AUC (0,9760) --- sinal de que a ordenação das suas probabilidades separa pior as duas classes, mesmo acertando um número parecido de golpes no limiar padrão de 0,5.
+
+\subsection{Pilar 2 --- Análise de erros e custos operacionais}
+\label{sec5-2}
+
+Falsos positivos e falsos negativos são os dois erros de classificação, mas custam coisas diferentes num sistema de triagem. Um falso negativo deixa passar um golpe, com potencial de prejuízo financeiro direto à vítima --- no contexto brasileiro, uma transferência PIX autorizada a partir de uma mensagem fraudulenta. Um falso positivo sinaliza --- ou, numa configuração mais agressiva, bloqueia --- uma mensagem legítima. Isso corrói a confiança do usuário no sistema e pode interromper comunicações importantes, como confirmações bancárias verdadeiras ou códigos de autenticação de dois fatores.
+
+Na operação real, a decisão sobre o ponto de corte não pode sair só da acurácia global. Ela precisa pesar o custo relativo de cada tipo de erro e o destino dado à mensagem sinalizada: alerta ao usuário, quarentena para revisão ou bloqueio. A Tabela~\ref{tab6} e a Figura~\ref{fig5} mostram as matrizes de confusão dos quatro modelos, para que o leitor veja de onde sai cada métrica.
+
+\begin{table}[!t]
+\caption{Matrizes de confusão no conjunto de teste (1.207 mensagens legítimas e 186 maliciosas). VP = verdadeiros positivos; VN = verdadeiros negativos.}
+\label{tab6}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Modelo & VP & VN & FP & FN \\
+\midrule
+Multinomial Naive Bayes & 163 & 1.205 & 2 & 23 \\
+Regressão Logística & 149 & 1.207 & 0 & 37 \\
+Random Forest & 160 & 1.207 & 0 & 26 \\
+XGBoost & 160 & 1.201 & 6 & 26 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_matrizes.png}
+\caption{Matrizes de confusão dos quatro modelos no conjunto de teste. Linhas: classe real. Colunas: classe prevista. Canto superior esquerdo: VN; superior direito: FP; inferior esquerdo: FN; inferior direito: VP.}
+\label{fig5}
+\end{figure}
+
+Os perfis de erro diferem de um jeito que muda a decisão operacional. O Multinomial Naive Bayes é o modelo que mais captura golpes (VP = 163; FN = 23), ao custo de 2 falsos positivos. O Random Forest captura 160 golpes (FN = 26) sem nenhum falso positivo, e supera a Regressão Logística em 11 ameaças identificadas no teste (160 contra 149), com o mesmo FP = 0. A Regressão Logística, mesmo zerando os falsos positivos, é a que mais deixa passar golpes (FN = 37) --- 11 a mais que o Random Forest e o XGBoost. O XGBoost captura o mesmo número de golpes que o Random Forest (VP = 160), mas com 6 falsos positivos, o pior desempenho nesse quesito.
+
+Respondendo à segunda pergunta de pesquisa: sim, dá para zerar os falsos positivos sem anular a capacidade de detecção. O Random Forest faz isso mantendo Recall de 0,8602. O preço é deixar passar 26 das 186 mensagens maliciosas do teste (13,98\%). Se a política operacional prioriza evitar o bloqueio indevido de mensagens legítimas, o Random Forest oferece o melhor compromisso entre ausência de falsos positivos e sensibilidade. Se a prioridade é a máxima captura de mensagens suspeitas, o Multinomial Naive Bayes se destaca, com o maior Recall e o maior F1-Score, ao custo de 2 falsos positivos em 1.207 mensagens legítimas.
+
+Falta, nos dados apresentados, uma análise dos textos das mensagens classificadas errado. Recuperar e analisar esses exemplos --- ver se são mensagens curtas, ambíguas ou com vocabulário ausente do treino --- é a análise qualitativa de erros mais valiosa a acrescentar antes da submissão. Ela fica registrada como pendência na Nota ao autor e na Seção~\ref{sec9}.
+
+\subsection{Pilar 3 --- Eficiência computacional e latência}
+\label{sec5-3}
+
+Na latência, todos os modelos operaram em frações de milissegundo por mensagem no lote de teste: Multinomial Naive Bayes (0,012 ms) e Regressão Logística (0,018 ms) com os menores tempos, seguidos pelo XGBoost (0,310 ms) e pelo Random Forest (0,845 ms). A Figura~\ref{fig6} usa escala logarítmica, porque numa escala linear os dois modelos mais rápidos somem ao lado do Random Forest.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig5_latencia.png}
+\caption{Latência média de inferência por mensagem, em escala logarítmica (teste, N = 1.393). O Random Forest é cerca de 70 vezes mais lento que o Multinomial Naive Bayes, mas todos ficam abaixo de 1 ms por mensagem.}
+\label{fig6}
+\end{figure}
+
+O Random Forest é cerca de 70 vezes mais lento por mensagem que o Multinomial Naive Bayes (0,845 ms contra 0,012 ms). A diferença relativa é grande, mas o valor absoluto é pequeno: mesmo o modelo mais lento classifica mais de mil mensagens por segundo nesse ambiente de lote. Para um filtro que processa mensagens à medida que chegam, os quatro modelos são compatíveis com inferência em tempo real no ambiente avaliado. A escolha por latência só pesa em cenários de execução contínua em dispositivos com recursos muito restritos, ou quando o volume de mensagens é ordens de magnitude maior. Nesses cenários, o Multinomial Naive Bayes é o modelo a preferir: combina a menor latência com o maior Recall.
+
+Há um limite claro nesta medida: os tempos foram obtidos em lote, no ambiente de experimentação, não em hardware móvel real, em segundo plano, com concorrência de outros aplicativos. A medição em dispositivo real é trabalho futuro (Seções 6 e 9). Respondendo à terceira pergunta de pesquisa, os quatro modelos são executáveis localmente em dispositivos móveis do ponto de vista da latência medida. Os requisitos adicionais --- tamanho do modelo, memória e bateria --- aparecem na Seção~\ref{sec7}, com as estimativas teóricas disponíveis rotuladas como tais.
+
+\subsection{Pilar 4 --- Explicabilidade e transparência (XAI)}
+\label{sec5-4}
+
+O quarto pilar é o menos desenvolvido neste experimento, e esta seção registra o que dá para explicar hoje e o que fica para trabalho futuro --- sem apresentar como resultado aquilo que não foi executado.
+
+Os modelos diferem bastante em interpretabilidade. O Multinomial Naive Bayes e a Regressão Logística são diretamente interpretáveis sobre TF-IDF: no primeiro, as probabilidades condicionais por termo indicam quais termos pesam para cada classe; no segundo, os coeficientes indicam quais termos pesam para cada classe, e a probabilidade estimada permite discutir limiar de decisão e zona de incerteza. O Random Forest permite extrair importâncias de atributos por termo, mas a decisão final é o voto de 100 árvores, e explicar uma predição individual exige métodos adicionais. O XGBoost é o menos transparente dos quatro: a decisão sai de árvores sequenciais com regularização, e a atribuição de responsabilidade a termos individuais depende de métodos de explicabilidade agnósticos ao modelo.
+
+Neste trabalho, nenhuma técnica de XAI --- como SHAP ou LIME --- foi aplicada. A explicabilidade discutida aqui é a que decorre da própria estrutura dos modelos lineares e probabilísticos, e a interface Gradio (Seção~\ref{sec7}) expõe os termos de maior peso como forma prática, ainda que limitada, de explicação. Aplicar SHAP e LIME, comparar as explicações geradas e avaliar a fidelidade delas fica como trabalho futuro (Seção~\ref{sec9}), conforme o framework: explicar por que uma mensagem foi sinalizada faz parte do produto tanto quanto acertar o rótulo. É o que permite ao usuário contestar um bloqueio, ao analista validar um alerta e ao responsável pelo sistema auditar uma decisão.
+
+O dilema entre desempenho e explicabilidade, destacado na revisão da Seção~\ref{sec2-4}, aparece aqui de forma concreta: o modelo com o maior AUC-ROC (Random Forest, 0,9930) não é o mais interpretável, e o modelo mais interpretável (Regressão Logística) é o que mais deixa passar golpes (FN = 37).
+
+\section{Limitações do Estudo}
+\label{sec6}
+
+Três limitações metodológicas delimitam o escopo dos resultados. (1) Idioma e domínio do dataset: a base SMS Spam Collection está em inglês e reúne mensagens genéricas de spam e fraudes. Ela não cobre direto expressões e dinâmicas do smishing bancário em português no Brasil, como referências a chaves PIX, bloqueios de conta ou falsos atendimentos. Os resultados validam o pipeline técnico como prova de conceito. Implantação em produção exigiria adaptação de domínio e re-treinamento em dados em português.
+
+(2) Suscetibilidade a variações adversariais: classificadores baseados só em frequência de termos (TF-IDF) perdem desempenho diante de ofuscações intencionais, como substituição de caracteres por números ou símbolos (leetspeak), homógrafos Unicode ou termos fora do vocabulário de 3.000 atributos --- justamente o repertório que golpistas renovam com frequência.
+
+(3) Aferição em hardware móvel real: os tempos de inferência registrados são baixos, mas a validação definitiva em dispositivos móveis exige medições diretas no hardware alvo, considerando consumo de memória em segundo plano e integração com o sistema operacional.
+
+Soma-se uma quarta limitação, de natureza metodológica: a avaliação usa um único particionamento holdout (75/25) para as métricas de teste, com a validação 5-fold restrita ao treinamento como medida de estabilidade. Não foram executados varredura de limiar de decisão nem análise de calibração das probabilidades. O ponto de operação adotado é o limiar padrão de 0,5, e as probabilidades exibidas devem ser lidas como escores de confiança relativos do modelo, não como probabilidades calibradas.
+
+Por fim, o desbalanceamento da base (13,41\% de mensagens maliciosas) é menos extremo que o de fraudes transacionais reais (tipicamente menos de 1\%). As conclusões sobre custos de erro não se transferem direto para o cenário transacional. A extensão do framework para esse cenário é trabalho futuro (Seção~\ref{sec9}).
+
+\section{Produto Tecnológico e Aplicação em Borda}
+\label{sec7}
+
+Para atender ao requisito de Produto Tecnológico do Mestrado Profissional do PPEE/UnB, o pipeline treinado foi integrado a uma aplicação interativa em Python e Gradio \cite{ref12}. A interface recebe uma mensagem de texto, aplica o pré-processamento e a vetorização TF-IDF, executa a classificação e exibe a classe prevista, o grau de confiança e os termos de maior peso que contribuíram para o resultado. A escolha do Gradio segue a sua proposta original --- permitir que pesquisadores gerem rápido uma interface visual para os seus modelos de aprendizado de máquina, de modo que colaboradores não técnicos possam testá-los e dar retorno \cite{ref12}.
+
+A interface tem um papel de demonstração, e um papel de validação qualitativa. Ela mostra na hora os casos em que o modelo devolve probabilidades intermediárias --- situação típica de mensagens curtas ou ambíguas. São justamente os casos em que uma decisão automática, sem revisão humana, seria inadequada.
+
+A demonstração online do protótipo está hospedada no Hugging Face Spaces, com link permanente: [INSERIR LINK DO HUGGING FACE SPACES --- demonstração online permanente]. O código-fonte está no GitHub: \url{https://github.com/ericsonsneresti-dev/Rede-neural-}. O link temporário gerado pelo Google Colab (gradio.live) não deve ser usado no artigo, pois expira ao fim da sessão.
+
+Em cenários de computação na borda (edge computing), o processamento local dispensa o envio do conteúdo das mensagens do usuário para servidores externos, preservando a privacidade das comunicações --- um ponto sensível quando as mensagens podem conter dados pessoais, como nomes, números de telefone e dados bancários. A exportação do pipeline para formatos leves (como ONNX) permite selecionar o Random Forest, quando a política exige FP = 0, ou o Multinomial Naive Bayes, quando se prioriza mínima latência e maior Recall.
+
+Do ponto de vista ético e de proteção de dados, um classificador dessa natureza deve operar como apoio à decisão, não como única barreira: mensagens sinalizadas devem gerar alerta e possibilidade de revisão, não bloqueio silencioso, sob o risco de suprimir comunicações legítimas e urgentes. Qualquer ampliação futura da base com mensagens reais exigirá, antes da coleta, critérios de minimização, anonimização e base legal de tratamento, em conformidade com a Lei Geral de Proteção de Dados Pessoais (LGPD) \cite{ref13}. O caminho adotado neste trabalho é o uso de conjuntos públicos reais já anonimizados, em vez de coleta própria de mensagens de usuários.
+
+\begin{table}[!t]
+\caption{ESTIMATIVA TEÓRICA de recursos computacionais para execução em borda (Android/ARM64). Valores teóricos do Artigo Mestrado 1, NÃO medidos em hardware real; dependem de validação futura em dispositivo móvel real.}
+\label{tab7}
+\centering
+\footnotesize
+\begin{tabular}{p{0.32\columnwidth}p{0.22\columnwidth}p{0.34\columnwidth}}
+\toprule
+Métrica de recurso & Valor estimado & Indicação de impacto \\
+\midrule
+Tamanho do modelo ONNX & 2,4 MB & Compatível com armazenamento local \\
+Consumo de RAM em pico & \textless{} 18 MB & Baixa demanda de memória \\
+Tempo médio de CPU & 0,85 ms & Inferência em tempo real \\
+Consumo de bateria & \textless{} 0,01\% por dia & Execução sob demanda \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A Tabela~\ref{tab7} reproduz as estimativas teóricas de recursos para execução em borda apresentadas no Artigo Mestrado 1. Repete-se o alerta: são estimativas teóricas, não medições. Elas indicam potencial de utilização da abordagem em cenários desconectados, mas a validação em hardware móvel real --- com medição de memória, bateria e latência em segundo plano --- ainda precisa ser executada (Seção~\ref{sec9}).
+
+\section{Revisão Crítica do Trabalho}
+\label{sec8}
+
+Esta seção lê o artigo com os olhos de um revisor. A ideia é deixar registrado, antes da submissão, o que o trabalho entrega de fato, onde ele é frágil e quais perguntas provavelmente vão aparecer na revisão.
+
+\subsection{Pontos fortes}
+\label{sec8-1}
+
+Primeiro, o experimento usa uma base pública real, conhecida e reutilizável. Qualquer revisor consegue baixar a SMS Spam Collection, rodar o mesmo protocolo e comparar. Isso pesa a favor: o trabalho não depende de uma base fechada, simulada ou descrita de forma vaga. Segundo, os quatro modelos rodaram no mesmo protocolo, com as mesmas métricas e configurações registradas. A comparação é limpa: muda o modelo, não muda o resto. Terceiro, dois modelos zeraram os falsos positivos no teste, e o artigo não esconde o preço disso --- a Regressão Logística deixa passar 37 golpes, o Random Forest deixa passar 26. Quarto, a reprodutibilidade está documentada: versões das bibliotecas, hiperparâmetros, semente fixa, split estratificado e o cuidado contra leakage no TF-IDF. Quinto, a latência foi medida e discutida, e não só mencionada. Para um artigo que fala em defesa em borda, medir tempo por mensagem é parte do argumento, não enfeite.
+
+\subsection{Pontos fracos}
+\label{sec8-2}
+
+O ponto fraco mais sério é o descompasso entre a base e o problema anunciado. O artigo fala em smishing bancário brasileiro, mas treina e testa em spam genérico em inglês. A ponte entre os dois é argumentativa, não experimental. Um revisor pode aceitar a prova de conceito, mas vai cobrar a adaptação para o português como condição para qualquer afirmação sobre o cenário brasileiro. Segundo, o TF-IDF enxerga frequência de termos, não sentido. Paráfrases, ironia, contexto de conversa e ofuscação intencional passam por fora do modelo. O artigo reconhece isso, mas não mede o quanto isso pesa. Terceiro, não há medição em hardware real. A discussão de borda se apoia em latência medida em lote e em estimativas teóricas de memória e bateria. Para um trabalho que se apresenta como defesa em borda, essa é uma lacuna visível. Quarto, não há análise qualitativa dos erros. O artigo sabe quantos erros cada modelo cometeu, mas não sabe quais mensagens foram classificadas errado, nem por quê. Quinto, não há varredura de limiar nem calibração. O limiar padrão de 0,5 foi adotado sem discussão experimental, e as probabilidades exibidas na interface não foram calibradas. Num sistema em que o custo de FP e FN é assimétrico, essa é uma escolha que merecia experimento próprio.
+
+\subsection{Cinco perguntas que um revisor provavelmente faria}
+\label{sec8-3}
+
+1. Por que a base é em inglês, se o problema motivador é o smishing bancário em português? Resposta honesta: porque não havia, no início do trabalho, uma base pública e rotulada de smishing bancário em português com tamanho suficiente para treinar e comparar quatro modelos. O MOZ-Smishing \cite{ref8} aparece como caminho para essa adaptação, e a construção ou adoção de uma base em português está nos trabalhos futuros. O experimento atual valida o pipeline, não o domínio brasileiro.
+
+2. Precision de 1,0000 em dois modelos não é bom demais para ser verdade? Resposta honesta: é zero falsos positivos entre 1.207 mensagens legítimas de teste. Com uma classe minoritária de 186 mensagens maliciosas, a incerteza é alta, e o número não garante FP = 0 em operação. O artigo não afirma isso. O valor serve para comparar os modelos entre si, dentro deste teste.
+
+3. A diferença de F1 entre MNB (0,9288) e Random Forest (0,9249) é relevante? Resposta honesta: não. A diferença é de 0,0039, e os dois modelos empatam no agregado. O que muda é o perfil de erro: o MNB captura mais golpes e comete 2 falsos positivos; o Random Forest não comete nenhum e deixa passar 3 golpes a mais. A recomendação depende da política operacional, não dessa diferença.
+
+4. O que o trabalho prova sobre execução em borda, se nada foi medido num celular? Resposta honesta: prova pouco sobre o celular em si. Prova que a latência de inferência, medida em lote, fica abaixo de 1 ms por mensagem nos quatro modelos, e que os modelos clássicos são leves o bastante para serem exportados. Memória, bateria e comportamento em segundo plano continuam como estimativas teóricas e trabalho futuro.
+
+5. Cadê a análise dos erros? Resposta honesta: não foi feita. O artigo traz as contagens de VP, VN, FP e FN por modelo, mas não os textos das mensagens classificadas errado. Essa análise está listada como pendência antes da submissão, e a sua ausência é uma fragilidade reconhecida do trabalho, não um detalhe.
+
+\section{Conclusão e Trabalhos Futuros}
+\label{sec9}
+
+Este trabalho avaliou Multinomial Naive Bayes, Regressão Logística, Random Forest e XGBoost combinados com vetorização TF-IDF (3.000 atributos) na detecção de smishing sobre a base SMS Spam Collection. Regressão Logística e Random Forest zeraram os falsos positivos no conjunto de teste (FP = 0), com vantagem para o Random Forest na taxa de detecção de fraudes (Recall de 0,8602 contra 0,8011) e na área sob a curva ROC (0,9930). O Multinomial Naive Bayes apresentou o maior Recall (0,8763), o maior F1-Score (0,9288) e o menor tempo de inferência por mensagem (0,012 ms).
+
+Organizados pelos quatro pilares do framework de avaliação, esses resultados sustentam uma recomendação por política operacional, não por um único indicador: Random Forest quando a política exige FP = 0, Multinomial Naive Bayes quando se prioriza máxima captura de golpes com mínima latência --- e nenhum dos dois como solução definitiva, dadas as limitações da Seção~\ref{sec6}.
+
+Como trabalhos futuros, planeja-se: (i) construir e rotular uma base de smishing bancário em língua portuguesa voltada ao contexto brasileiro --- em particular a partir de conjuntos de referência em português, como o MOZ-Smishing \cite{ref8} --- com anotação documentada e critérios de anonimização; (ii) incorporar camadas de normalização textual contra evasões léxicas (leetspeak, homógrafos, variações ortográficas intencionais) e avaliar o ajuste de limiares de decisão (thresholds) para controle fino entre FP e FN, incluindo uma zona de incerteza com encaminhamento para revisão humana e análise de calibração das probabilidades; (iii) realizar medições de desempenho do modelo exportado diretamente em dispositivos móveis Android, incluindo memória, bateria e latência em segundo plano, para substituir as estimativas teóricas da Tabela~\ref{tab7} por medições; (iv) aplicar métodos de explicabilidade agnósticos ao modelo (SHAP e LIME) e avaliar a fidelidade das explicações geradas, completando o quarto pilar do framework; (v) executar a análise qualitativa dos erros de classificação, com os textos anonimizados das mensagens classificadas incorretamente; e (vi) estender o framework de avaliação, em etapa posterior e fora do escopo deste artigo, para o domínio transacional --- bases públicas de fraudes em transações financeiras, como Credit Card Fraud Detection e IEEE-CIS Fraud Detection ---, com modelos de deep learning e detecção de anomalias (MLP e autoencoders), conforme a proposta de dissertação, mantendo a separação entre os dois domínios: o experimento deste artigo é o de mensagens SMS, e a extensão transacional é trabalho futuro, não resultado presente.
+
+\section*{Disponibilidade de código e dados}
+
+O código-fonte e o notebook do experimento estão disponíveis no repositório do projeto no GitHub:
+
+Repositório GitHub (código-fonte, artigo e instruções de reprodução): \url{https://github.com/ericsonsneresti-dev/Rede-neural-}
+
+Demonstração online permanente (Hugging Face Spaces): [INSERIR LINK DO HUGGING FACE SPACES --- demonstração online permanente]
+
+A base utilizada é pública (SMS Spam Collection \cite{ref1}) e deve ser referenciada pela sua fonte original. O repositório deve conter o notebook do experimento, as configurações da Tabela~\ref{tab4} e as instruções para reproduzir o treino e a avaliação.
+
+\begin{thebibliography}{13}
+\bibitem{ref1} T. A. Almeida, J. M. Gómez Hidalgo e A. Yamakami, ``Contributions to the Study of SMS Spam Filtering: New Collection and Results,'' in Proc. 11th ACM Symp. Document Engineering (DocEng'11), Mountain View, CA, USA, 2011, pp. 259--262.
+\bibitem{ref2} O. O. Abayomi-Alli et al., ``Phishing Website and Text Detection Using Machine Learning Algorithms,'' IEEE Access, vol. 10, pp. 45012--45025, 2022.
+\bibitem{ref3} A. Papasavva, S. Johnson, E. Lowther, S. Lundrigan, E. Mariconti, A. Markovska e N. Tuptuk, ``Application of AI-Based Models for Online Fraud Detection and Analysis,'' Crime Science, 2025, DOI 10.1186/s40163-025-00248-8.
+\bibitem{ref4} L. Hernandez Aros, L. X. Bustamante Molano, F. Gutierrez-Portela, J. J. Moreno Hernandez e M. S. Rodríguez Barrero, ``Financial Fraud Detection Through the Application of Machine Learning Techniques: A Literature Review,'' Humanities and Social Sciences Communications, vol. 11, no. 1, art. 1130, 2024, DOI 10.1057/s41599-024-03606-0.
+\bibitem{ref5} I. Y. Hafez, A. Y. Hafez, A. Saleh, A. A. Abd El-Mageed e A. A. Abohany, ``A Systematic Review of AI-Enhanced Techniques in Credit Card Fraud Detection,'' Journal of Big Data, vol. 12, no. 1, art. 6, 2025, DOI 10.1186/s40537-024-01048-8.
+\bibitem{ref6} D. N. Triyanto e S. Ali, ``The Role of Big Data Analytics in Financial Fraud Detection: A Systematic Literature Review,'' International Review of Economics \& Finance, vol. 109, 2026, DOI 10.1016/j.iref.2026.105453.
+\bibitem{ref7} H. Yang, Z. Shukur e S. Sahran, ``A Review of Artificial Intelligence for Financial Fraud Detection,'' Applied Sciences, vol. 16, no. 4, art. 1931, 2026.
+\bibitem{ref8} F. D. M. A. Ali, S. M. Saide, R. Sousa-Silva e H. Lopes Cardoso, ``MOZ-Smishing: A Benchmark Dataset for Detecting Mobile Money Frauds,'' in Proc. 6th Workshop on African Natural Language Processing (AfricaNLP 2025), Vienna, Austria, 2025, pp. 158--166.
+\bibitem{ref9} F. Pedregosa et al., ``Scikit-learn: Machine Learning in Python,'' J. Mach. Learn. Res., vol. 12, pp. 2825--2830, 2011.
+\bibitem{ref10} T. Chen e C. Guestrin, ``XGBoost: A Scalable Tree Boosting System,'' in Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining, 2016, pp. 785--794.
+\bibitem{ref11} K. Spärck Jones, ``A Statistical Interpretation of Term Specificity and Its Application in Retrieval,'' J. Documentation, vol. 28, no. 1, pp. 11--21, 1972.
+\bibitem{ref12} A. Abid, A. Abdalla, A. Abid, D. Khan, A. Alfozan e J. Zou, ``Gradio: Hassle-Free Sharing and Testing of ML Models in the Wild,'' arXiv:1906.02569, 2019.
+\bibitem{ref13} Brasil, Lei nº 13.709, de 14 de agosto de 2018, Lei Geral de Proteção de Dados Pessoais (LGPD). Diário Oficial da União, 15 ago. 2018.
+\end{thebibliography}
+
+\end{document}

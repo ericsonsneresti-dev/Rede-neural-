@@ -1,0 +1,11 @@
+# Dependências do Detector de Smishing (Gradio + scikit-learn)
+# Instalar com: pip install -r requirements.txt
+# Observação: não fixamos versões exatas, para não quebrar em ambientes
+# diferentes (o erro da v2 foi justamente um modelo .joblib treinado numa
+# versão do scikit-learn e carregado noutra). O app testa o modelo salvo
+# ao abrir e retreina sozinho se ele falhar — por isso nenhum .joblib
+# acompanha este repositório.
+gradio>=4,<7
+scikit-learn>=1.7,<1.11
+pandas>=2,<4
+joblib>=1.3
